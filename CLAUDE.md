@@ -142,9 +142,11 @@ d2hrrr`. One-time full run (2026-10-21): array job 1054840, 114/114 frames, 0 fa
 
 ### DA (WRF-DART) ensemble-mean reflectivity 4-panel comparisons
 
-For the `bnf_wrf_da` 50-member EAKF run `_conv_refl_f2` of 2025-05-20 (`../bnf_wrf_da/cases/20250520/da_theta_m0_n50/`,
-2.5 km, the d1 grid; 15-min cycles from a 05-20 00Z cold start, analyses 05-20 00:15 to 05-21 06:00). Plan and
-background: `../bnf_wrf_da/notes/fulltest_comparison_plan.md`; task: `notes/handoffs/2026-11-15_fulltest_refl_movies.md`.
+For the `bnf_wrf_da` 50-member EAKF runs `_conv_refl_f2` (`../bnf_wrf_da/cases/<case>/da_theta_m0_n50/`, 2.5 km, the
+d1 grid, 15-min cycles) of two cases, with the same setup: **2025-05-20** (cold start 05-20 00Z, analyses 05-20 00:15
+to 05-21 06:00) and **2025-09-17** (cold start 09-17 04Z, analyses 09-17 04:15 to 09-18 03:00). Plan and background:
+`../bnf_wrf_da/notes/fulltest_comparison_plan.md`; tasks: `notes/handoffs/2026-11-15_fulltest_refl_movies.md` (05-20),
+`notes/handoffs/2026-11-23_fulltest_0917_comparisons.md` (09-17).
 **The DA panels are not wrfout `REFL_10CM`**: they come from the run's `diag_conv_refl_f2/thompson_refl_mean/
 thompson_refl_mean_d01_<t>.nc` (`da.py`), eight 2-D column maxima of 3-D ensemble means, `REFL_COLMAX_<ANL|FCST>_
 <DART|MEMDBZ|MEMZ|STATE>`: DART's prior/posterior mean of its `REFL_10CM` (`input_mean` / `postassim_mean`, mean in
@@ -158,8 +160,8 @@ Two layouts, both on the d1 domain's projection and extent (footprint padded 0.5
 - **DA analysis mean | HRRR `refc` (f00) on top, free run column-max `REFL_10CM` | MRMS below**
   (`plotting.plot_da_refl_comparison_4panel` / `plot_run_da_refl_comparison_4panel`), one movie per DA definition:
   `batch_plot` types `da_refl_dart` (`ANL_DART`), `da_refl_memdbz` (`ANL_MEMDBZ`), `da_refl_state` (`ANL_STATE`).
-  The free run is `../bnf_wrf_da/cases/20250520/theta_m0` (the DA's control, `hybrid_opt=0`, `use_theta_m=0`, started
-  05-19 00Z; not sey's `rund1`); its title gives the forecast lead from `SIMULATION_START_DATE`.
+  The free run is the case's `../bnf_wrf_da/cases/<case>/theta_m0` (the DA's control, `hybrid_opt=0`, `use_theta_m=0`,
+  started 05-19 00Z / 09-16 00Z; not sey's `rund1`); its title gives the forecast lead from `SIMULATION_START_DATE`.
 - **DA fields only, 15-min forecast | analysis** (`plot_da_refl_stages_4panel` / `plot_run_da_refl_stages_4panel`):
   DART's prior | posterior mean on top, forecast | analysis mean state below. `batch_plot` type `da_refl_stages`.
 
@@ -170,13 +172,23 @@ reproduce the plan's numbers (MRMS 2.13, HRRR 2.17, DART 3.24, members' dBZ mean
 run reads 5.71 % (5.66 % over all columns, ring included).
 
 Batch: group and scope `da_refl` / `da` (`batch_plot.DA_RUNS`, `DA_FIELDS`, `DA_STAGES_TYPE`; not in `--which
-all`), hourly (HRRR's analyses), 30 frames per type (05-20 01:00 to 05-21 06:00). Output goes with the other DA
-comparisons: `WHICH=da_refl OUTPUT_ROOT=$REPO/outputs/compare/20250520lassobnfwrfhrrr3 sbatch
-scripts/batch_plot.sbatch`, then `python -m bnf_wrf_eval.make_movies --which da_refl --frames-root
-outputs/compare/20250520lassobnfwrfhrrr3/frames --movies-dir outputs/compare/20250520lassobnfwrfhrrr3/movies`.
-Movies `da_refl_{anl_dart,anl_memdbz,anl_state,fcst_anl}_4panel_da_theta_m0_n50_diag_conv_refl_f2.mp4` (2 fps).
-One-time full run (2026-11-16): array job 1215907, 120/120 frames, 0 failures, ~1 min; 4 movies, 30 frames each,
-all frames 1598x1182. Test frames: `outputs/da_refl_test/`.
+all`), hourly (HRRR's analyses), at the analysis times the free run also has: 30 frames per type on 05-20 (05-20 01:00
+to 05-21 06:00), 23 on 09-17 (09-17 05:00 to 09-18 03:00; 04:00 is the cold start, with no reflectivity file).
+
+**The DA frame and movie names don't carry the case**: they're named after the diagnostics dir,
+`da_theta_m0_n50_diag_conv_refl_f2` in both cases. So each case is rendered on its own, into its own output root
+with that case's other DA comparisons (`outputs/compare/<case>lassobnfwrfhrrr3/`): `--da-case <YYYYMMDD>` picks the
+case, and `batch_plot` stops when the DA types are asked for without it (`select_da_case`). With `<case>` = 20250520
+or 20250917:
+
+    WHICH=da_refl EXTRA="--da-case <case>" OUTPUT_ROOT=$REPO/outputs/compare/<case>lassobnfwrfhrrr3 sbatch scripts/batch_plot.sbatch
+    python -m bnf_wrf_eval.make_movies --which da_refl --frames-root outputs/compare/<case>lassobnfwrfhrrr3/frames --movies-dir outputs/compare/<case>lassobnfwrfhrrr3/movies
+
+Movies `da_refl_{anl_dart,anl_memdbz,anl_state,fcst_anl}_4panel_da_theta_m0_n50_diag_conv_refl_f2.mp4` (2 fps), the
+same names in each case's `movies/`. 05-20 one-time full run (2026-11-16): array job 1215907, 120/120 frames, 0
+failures, ~1 min; 4 movies, 30 frames each, all frames 1598x1182. 09-17 one-time full run (2026-12-18): array job
+68380465, 92/92 frames, 0 failures, ~35 s; 4 movies, 23 frames each, all frames 1598x1182. Test frames: `outputs/da_refl_test/` (05-20),
+`outputs/da_refl_test/20250917/` (09-17).
 
 ## Environment and commands
 

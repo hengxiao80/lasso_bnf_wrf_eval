@@ -120,12 +120,19 @@ DYNLIT_SCHEMES = {"rund1-dynlit": SCHEMES["rund1-dynlit"]}
 # the run's `thompson_refl_mean/` dir (one file per 15-min analysis time, see
 # `da.py`); value: (suptitle label, the free run's wrfout dir on the same
 # grid). Frame times are the hourly DA analysis times the free run also has.
-_DA_CASE_20250520 = Path("/gpfs/wolf2/arm/cli120/proj-shared/hengxiao80/bnf_wrf_da/cases/20250520")
+#
+# Frame and movie names don't carry the case (they're named after the
+# diagnostics dir, `da_theta_m0_n50_diag_conv_refl_f2` in every case), so each
+# case goes to its own output root (`outputs/compare/<case>lassobnfwrfhrrr3`),
+# one case per call: `--da-case <YYYYMMDD>` (`select_da_case`), required by
+# `main` whenever DA_RUNS spans more than one case.
+_DA_CASES_ROOT = Path("/gpfs/wolf2/arm/cli120/proj-shared/hengxiao80/bnf_wrf_da/cases")
 DA_RUNS: dict[Path, tuple[str, Path]] = {
-    _DA_CASE_20250520 / "da_theta_m0_n50" / "diag_conv_refl_f2" / "thompson_refl_mean": (
+    _DA_CASES_ROOT / case / "da_theta_m0_n50" / "diag_conv_refl_f2" / "thompson_refl_mean": (
         "2.5-km (D1) WRF-DART, 50-member EAKF, ensemble mean",
-        _DA_CASE_20250520 / "theta_m0",
-    ),
+        _DA_CASES_ROOT / case / "theta_m0",
+    )
+    for case in ("20250520", "20250917")
 }
 # "da"-scope type -> (DA stage, DA ensemble-mean definition): which
 # `REFL_COLMAX_<stage>_<mean>` field the DA panel shows.
@@ -233,6 +240,31 @@ def apply_runs_config(path: str | Path, domain: str = DEFAULT_DOMAIN) -> None:
         RUN_DIRS[(rs.case, d.name)] = d
     REF_DIRS.clear()
     REF_DIRS[rs.case] = rs.ref_dir
+
+
+def _da_case(mean_dir: Path) -> str:
+    """The case (`YYYYMMDD`, the dir under `bnf_wrf_da/cases/`) of a DA_RUNS key."""
+    return mean_dir.relative_to(_DA_CASES_ROOT).parts[0]
+
+
+def select_da_case(case: str | None) -> None:
+    """Keep only the DA run(s) of `case` in DA_RUNS (`--da-case`).
+
+    With `case` None, DA_RUNS must hold a single case: the DA frame and
+    movie names don't carry it, so one call over two cases would mix their
+    frames in one output root and one movie per type."""
+    global DA_RUNS
+    cases = sorted({_da_case(d) for d in DA_RUNS})
+    if case is None:
+        if len(cases) > 1:
+            raise SystemExit(
+                f"DA types: pick one case with --da-case ({', '.join(cases)}) and give "
+                "each case its own --output-root (DA frame names don't carry the case)"
+            )
+        return
+    if case not in cases:
+        raise SystemExit(f"--da-case {case}: no DA run (known: {', '.join(cases)})")
+    DA_RUNS = {d: v for d, v in DA_RUNS.items() if _da_case(d) == case}
 
 
 def _resolve_types(which: str) -> list[str]:
@@ -567,6 +599,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--goes-dir", default=DEFAULT_GOES_DIR)
     p.add_argument("--mrms-dir", default=DEFAULT_MRMS_DIR)
     p.add_argument("--cache-dir", default=DEFAULT_CACHE_DIR)
+    p.add_argument("--da-case", default=None,
+                   help="YYYYMMDD: the one DA case (bnf_wrf_da/cases/<case>) the DA types render; "
+                        "required when DA_RUNS holds more than one case")
     p.add_argument("--start", type=dt.datetime.fromisoformat, default=None)
     p.add_argument("--end", type=dt.datetime.fromisoformat, default=None)
     p.add_argument("--auto-download", action="store_true",
@@ -604,6 +639,8 @@ def main(argv: list[str] | None = None) -> int:
             print(f"--runs-config: dropping CRTM-based types {dropped} (no CRTM cache for these runs)")
             types = [t for t in types if t not in CRTM_TYPES]
         apply_runs_config(args.runs_config, args.domain)
+    if any(t in DA_TYPES for t in types):
+        select_da_case(args.da_case)
 
     worklist = build_worklist(
         types,
