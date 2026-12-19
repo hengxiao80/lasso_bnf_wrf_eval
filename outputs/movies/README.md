@@ -1,10 +1,10 @@
 # BNF WRF evaluation movies
 
-Animated comparisons of the WRF LASSO BNF test runs (Satoshi's `hrrr3` runs — the d1 (2.5-km) runs, the d2 (500-m) runs nested into them via `ndown`, and the d3 (100-m) runs nested online inside d2 — plus the `hrrr4` 500-m runs driven directly by hourly HRRRv4 analyses and the `hrrr5` 500-m runs driven via `ndown` by the ensemble-mean analyses of a WRF-DART data-assimilation run) against the HRRR analyses that drove them and against independent satellite / radar observations, for the DOE ARM Bankhead National Forest (BNF) site in northern Alabama.
+Animated comparisons of the WRF LASSO BNF test runs (Satoshi's `hrrr3` runs — the d1 (2.5-km) runs, the d2 (500-m) runs nested into them via `ndown`, and the d3 (100-m) runs nested online inside d2 — plus the `hrrr4` 500-m runs driven directly by hourly HRRRv4 analyses and the `hrrr5` 500-m runs driven via `ndown` by the ensemble-mean analyses of a WRF-DART data-assimilation run, and that DA run's own 2.5-km ensemble means) against the HRRR analyses that drove them and against independent satellite / radar observations, for the DOE ARM Bankhead National Forest (BNF) site in northern Alabama.
 
-All 106 movies (72 d1 + 12 d2 + 6 d2 free-run- vs. HRRR-driven + 4 d2 free-run- vs. HRRR- vs. DA-driven + 6 d3 + 6 lightning) are H.264 (`yuv420p`), no audio. Frame rate depends on the time step between frames:
+All 114 movies (72 d1 + 12 d2 + 6 d2 free-run- vs. HRRR-driven + 4 d2 free-run- vs. HRRR- vs. DA-driven + 8 DA ensemble-mean reflectivity + 6 d3 + 6 lightning) are H.264 (`yuv420p`), no audio. Frame rate depends on the time step between frames:
 
-- **Hourly movies, 2 fps** (half a second per hour): the d1 comparison movies (73 frames, ~36 s), the HRRR single-panel movies (73 frames, ~36 s), the d2 (15–24 frames — those runs cover only 14–23 h; see below), d2 free-run- vs. HRRR-driven (same 15–24 frames), d2 free-run- vs. HRRR- vs. DA-driven (15–18 frames) and d3 (13–21 frames) comparison movies (~6.5–12 s), and the lightning movies (72 frames, ~36 s — one shorter than a normal hourly movie, since each frame differences *two* consecutive hours and the run's last hour has no successor to pair with; see below).
+- **Hourly movies, 2 fps** (half a second per hour): the d1 comparison movies (73 frames, ~36 s), the HRRR single-panel movies (73 frames, ~36 s), the d2 (15–24 frames — those runs cover only 14–23 h; see below), d2 free-run- vs. HRRR-driven (same 15–24 frames), d2 free-run- vs. HRRR- vs. DA-driven (15–18 frames), DA ensemble-mean reflectivity (23–30 frames) and d3 (13–21 frames) comparison movies (~6.5–12 s), and the lightning movies (72 frames, ~36 s — one shorter than a normal hourly movie, since each frame differences *two* consecutive hours and the run's last hour has no successor to pair with; see below).
 - **15-min and 5-min movies, 12 fps**: the WRF and MRMS single-panel movies (289 frames, ~24 s) and the GOES movies (~865 frames, ~72 s).
 
 ## The runs
@@ -147,6 +147,19 @@ The observation-only single-panel movies (`hrrr_*`, `goes_tb`, `mrms_refl`) depe
 
 2 of each (`20250520`, `20250917`). Frame counts: 18 (`20250520`), 15 (`20250917`).
 
+### DA (WRF-DART) ensemble-mean reflectivity movies (hourly, 23–30 frames each, 2 fps) — 8 files
+
+Reflectivity of the 2.5-km WRF-DART data-assimilation run (50-member ensemble adjustment Kalman filter, 15-min cycles, assimilating conventional observations and radar reflectivity; the `bnf_wrf_da` project) for two cases, on the d1 domain's projection and extent (red outline, BNF star, the same 5–75 dBZ scale as every reflectivity movie). The DA panels are column maxima of 3-D ensemble means (never means of the members' column maxima), in one of three definitions: **DART** — DART's own mean of the members' `REFL_10CM`, updated by the assimilation's regression rather than computed from the hydrometeors; **members' dBZ mean** — each member's reflectivity recomputed from its analysed hydrometeors, averaged in dBZ; **mean state** — the reflectivity of the ensemble-mean state (much more widespread than any member, from averaging 50 members). The "free run" is the DA's own control run without assimilation (started 2025-05-19 00Z / 2025-09-16 00Z), not Satoshi's `rund1`; its panel title gives the forecast lead. Every panel title has a second line with the share of the WRF domain above 30 dBZ.
+
+| File pattern | Layout |
+|--------------|--------|
+| `da_refl_anl_dart_4panel_..._<case>.mp4` | 2×2: DA analysis (DART mean) \| HRRR `refc` on top, free run column-max \| MRMS composite below |
+| `da_refl_anl_memdbz_4panel_..._<case>.mp4` | as above, DA analysis = members' dBZ mean |
+| `da_refl_anl_state_4panel_..._<case>.mp4` | as above, DA analysis = mean state |
+| `da_refl_fcst_anl_4panel_..._<case>.mp4` | 2×2, DA fields only: DART mean of the 15-min forecast \| of the analysis on top, mean state of the forecast \| of the analysis below |
+
+`...` stands for `da_theta_m0_n50_diag_conv_refl_f2` (the DA run's diagnostics directory). 4 per case; frames at the hourly DA analysis times: 30 for `20250520` (05-20 01Z – 05-21 06Z), 23 for `20250917` (09-17 05Z – 09-18 03Z). These are copies of the movies in `outputs/compare/<case>lassobnfwrfhrrr3/movies/`, where they are made without the case date in the name.
+
 ### d3 (100-m) comparison movies (hourly, 13–21 frames each, 2 fps) — 6 files
 
 2×2 layout: **d3 (100 m WRF) | d2 (500 m WRF, same `rund2d3` run)** on top, **HRRR | independent observation** below (no d1 panel). All on the d3 domain's projection, extent = d3 footprint padded by 0.25° (half the d1/d2 padding), d3 footprint outlined in red, BNF star on every panel.
@@ -174,6 +187,7 @@ A raw-VHF-source (not flash-clustered) comparison against NALMA also exists (`pl
     <type>_<case>lassobnfwrfhrrr3[_<run>].mp4
     d2_free_vs_hrrr_<field>_4panel_<case>lassobnfwrfhrrr4_rund2.mp4
     d2_free_vs_hrrr_vs_da_<field>_6panel_<case>lassobnfwrfhrrr5_rund2.mp4
+    da_refl_<field>_4panel_da_theta_m0_n50_diag_conv_refl_f2_<case>.mp4
 
 - `<case>` — `20250502`, `20250520`, or `20250917` (see tables above)
 - `<run>` — for the d1 movies: `rund1`, `rund1-mp52`, `rund1-mp53`, or `rund1-dynlit` (WRF single-panel movies; d1 comparison movies are `rund1` / `rund1-mp52` / `rund1-mp53` only, and `rund1-dynlit` has only `wrf_olr_tb` / `wrf_refl`, plus both `lightning_*` movies, which are `rund1-dynlit` only). For the `d2_*_4panel` movies: `rund2` or `rund2-dynlit`; for the `d3_*_4panel` movies: `rund2d3`. The `d2_free_vs_hrrr_*` movies are named after the HRRR-driven run (`hrrr4/rund2`); their free-run-driven panel is the same case's `hrrr3/rund2`. The `d2_free_vs_hrrr_vs_da_*` movies are named after the DA-driven run (`hrrr5/rund2`); their free-run- and HRRR-driven panels are the same case's `hrrr3/rund2` and `hrrr4/rund2`.
