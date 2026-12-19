@@ -140,10 +140,16 @@ def _domain_outline(lon: np.ndarray, lat: np.ndarray) -> tuple[np.ndarray, np.nd
 
 
 def _find_wrf_file(run_dir: Path, domain: str, time: dt.datetime) -> Path:
-    wrf_file = run_dir / f"wrfout_{domain}_{time:%Y-%m-%d_%H_%M_%S}"
-    if not wrf_file.exists():
-        raise FileNotFoundError(f"No wrfout file for {time} at {wrf_file}")
-    return wrf_file
+    """`run_dir`'s `wrfout_<domain>_<time>`, with the time stamp in either
+    filename style (`_` or `:` between hour, minute and second; the `_` one
+    first), like `crtm_precompute.list_wrfout_times`."""
+    from .crtm_precompute import WRFOUT_STAMP_FORMATS
+
+    candidates = [run_dir / f"wrfout_{domain}_{time:{fmt}}" for fmt in WRFOUT_STAMP_FORMATS]
+    for wrf_file in candidates:
+        if wrf_file.exists():
+            return wrf_file
+    raise FileNotFoundError(f"No wrfout file for {time} at {candidates[0]} (or with colons)")
 
 
 def _find_hrrr_file(hrrr_base_dir: str | Path, time: dt.datetime) -> Path:
@@ -888,15 +894,16 @@ def _nested_four_panel(
     colorbar_label,
     lon_grid_step=None,
 ):
-    """Shared body of the d2 and d3 `plot_d*_comparison_4panel` plotters.
+    """Shared body of the d2 and d3 `plot_d*_comparison_4panel` plotters (and
+    the 2x3 `plot_d2_driver_*_comparison_6panel`).
 
     `inner_panel` is the (lon, lat, values, title) of the finest domain
     shown (d2 for the d2 plots, d3 for the d3 plots): its footprint, padded
     by `domain_pad_deg`, sets the map extent and is outlined in red.
-    `other_panels` are the remaining three (lon, lat, values, title)
-    panels, cropped to that extent. Draws the 2x2 grid (inner panel top-
-    left, then the others in order) with one shared colorbar and the BNF
-    marker on every panel."""
+    `other_panels` are the remaining (lon, lat, values, title) panels, one
+    per other axes, cropped to that extent. Draws the grid (inner panel
+    top-left, then the others row by row) with one shared colorbar and the
+    BNF marker on every panel."""
     inner_lon, inner_lat, _, _ = inner_panel
     extent = _domain_extent(inner_lon, inner_lat, domain_pad_deg)
     domain_outline = _domain_outline(inner_lon, inner_lat)
@@ -1336,6 +1343,311 @@ def plot_run_d2_forcing_refl_comparison_4panel(
     suptitle = kwargs.pop("suptitle", f"{run_name} -- {time:%Y-%m-%d %H:%M} UTC")
     return plot_d2_forcing_refl_comparison_4panel(
         free_d2_file, hrrr_d2_file, hrrr_file, mrms_file, suptitle=suptitle, **kwargs
+    )
+
+
+# ---------------------------------------------------------------------------
+# d2 (500-m) free-run- vs. HRRR- vs. DA-driven 6-panel comparisons
+#
+# Three 500-m runs on the same grid (lat/lon identical) that differ in what
+# drives them: ndown from sey's free-running 2.5-km d1 (`*hrrr3/rund2`),
+# hourly HRRRv4 analyses (`*hrrr4/rund2`), and ndown from the 2.5-km WRF-DART
+# ensemble-mean analyses of `bnf_wrf_da` (`*hrrr5/rund2`; cases 2025-05-20
+# and 2025-09-17 only). The DA-driven run also takes the DA runs' vertical
+# coordinate and temperature variable (`hybrid_opt = 0`, `use_theta_m = 0`;
+# the other two runs: 2 and 1). One frame per output time, a 2x3 grid:
+#
+#     free-run-driven d2  |  HRRR-driven d2  |  DA-driven d2
+#     independent obs.    |  HRRR            |  DA d1 ensemble mean
+#
+# so each driver shown (HRRR, the DA mean) sits below the run it drives. Same
+# projection / extent / outline / BNF-marker conventions as the d2 plots
+# above, and Tb is OLR-derived for every model panel -- no CRTM.
+#
+# The DA d1 panel. Reflectivity: a column-max ensemble mean from the DA run's
+# `thompson_refl_mean_*.nc` (`da.py`), by default the reflectivity of the
+# mean analysis state (`ANL`, `STATE`) -- the state ndown hands the DA-driven
+# run (the `ens_mean_wrfout` files' own `REFL_10CM` is the 15-min forecast's,
+# see `da.py`). Tb: the OLR fit of the `ens_mean_wrfout` file's `OLR`, the
+# members' mean 15-min-forecast OLR (DART doesn't analyse OLR).
+# ---------------------------------------------------------------------------
+
+# DA-driven case-dir suffix, and the suffixes of the free-run- and
+# HRRR-driven case dirs of the same day (same 500-m grid, same `rund2`).
+_DA_DRIVEN_SUFFIX = "hrrr5"
+_DA_DRIVEN_SIBLINGS = {"free": "hrrr3", "hrrr": "hrrr4"}
+
+
+def _da_driven_sibling_run_dir(da_d2_run_dir: Path, which: str, explicit: str | Path | None) -> Path:
+    """The `which` ("free" or "hrrr") -driven counterpart of a DA-driven d2
+    run dir, or `explicit` if given."""
+    if explicit is not None:
+        return Path(explicit)
+    case = da_d2_run_dir.parent.name
+    if not case.endswith(_DA_DRIVEN_SUFFIX):
+        raise ValueError(
+            f"{case!r} doesn't end in {_DA_DRIVEN_SUFFIX!r}; pass the {which}-driven run dir explicitly"
+        )
+    sibling = case[: -len(_DA_DRIVEN_SUFFIX)] + _DA_DRIVEN_SIBLINGS[which]
+    return da_d2_run_dir.parent.parent / sibling / da_d2_run_dir.name
+
+
+def _da_driven_diag_dir(da_d2_run_dir: Path, explicit: str | Path | None) -> Path:
+    """The DA diagnostics dir (`da.da_diag_dir`) of a DA-driven d2 run's case
+    (the case dir's leading `YYYYMMDD`), or `explicit` if given."""
+    if explicit is not None:
+        return Path(explicit)
+    return da_reader.da_diag_dir(da_d2_run_dir.parent.name[:8])
+
+
+# Layout of the 2x3 grid. `hspace` is larger than the 2x2 plots' 0.02: the
+# bottom row's two-line titles otherwise touch the top row's longitude labels
+# (cartopy's gridline labels sit outside what constrained_layout makes room
+# for), and the height grows with it so the panels keep their aspect.
+_D2_DRIVER_FIGSIZE = (18.6, 8.2)
+_D2_DRIVER_LAYOUT = dict(w_pad=0.02, h_pad=0.02, wspace=0.02, hspace=0.05)
+
+
+def _check_valid_time(label: str, got: dt.datetime, want: dt.datetime) -> None:
+    if got != want:
+        raise ValueError(f"{label} is valid at {got}, the d2 runs at {want}")
+
+
+def plot_d2_driver_tb_comparison_6panel(
+    free_d2_file: str | Path,
+    hrrr_d2_file: str | Path,
+    da_d2_file: str | Path,
+    da_d1_file: str | Path,
+    hrrr_file: str | Path,
+    goes_file: str | Path,
+    ctt_levels: np.ndarray = DEFAULT_CTT_LEVELS,
+    cmap: str | Colormap = DEFAULT_TB_CMAP,
+    domain_pad_deg: float = 0.5,
+    figsize: tuple[float, float] = _D2_DRIVER_FIGSIZE,
+    suptitle: str | None = None,
+    out_file: str | Path | None = None,
+):
+    """2x3 OLR-derived brightness-temperature comparison of three 500-m runs:
+    free-run-driven | HRRR-driven | DA-driven d2 on top, GOES ABI ch.13
+    (observed) | HRRR | DA d1 ensemble mean below.
+
+    `da_d1_file` is an `ens_mean_wrfout/wrfout_d01_*` file of the DA run
+    (its `OLR` is the members' mean 15-min-forecast OLR). See the module
+    comment above "d2 (500-m) free-run- vs. HRRR- vs. DA-driven 6-panel
+    comparisons"; parameters otherwise mirror `plot_d2_tb_comparison_4panel`.
+    """
+    free_lon, free_lat, free_tb, free_time = wrf_reader.read_brightness_temperature_from_olr(free_d2_file)
+    hd2_lon, hd2_lat, hd2_tb, hd2_time = wrf_reader.read_brightness_temperature_from_olr(hrrr_d2_file)
+    dd2_lon, dd2_lat, dd2_tb, dd2_time = wrf_reader.read_brightness_temperature_from_olr(da_d2_file)
+    dd1_lon, dd1_lat, dd1_tb, dd1_time = wrf_reader.read_brightness_temperature_from_olr(da_d1_file)
+    for label, t in (("HRRR-driven d2", hd2_time), ("DA-driven d2", dd2_time), ("DA d1 mean", dd1_time)):
+        _check_valid_time(label, t, free_time)
+    hrrr_lon, hrrr_lat, hrrr_tb, _ = hrrr_reader.read_brightness_temperature_from_olr(hrrr_file)
+    goes_lon, goes_lat, goes_tb, goes_time = goes_reader.read_brightness_temperature(goes_file)
+    proj = wrf_reader.get_lambert_projection(free_d2_file)
+
+    fig, axes = plt.subplots(
+        2, 3, figsize=figsize, subplot_kw={"projection": proj}, constrained_layout=True
+    )
+    fig.get_layout_engine().set(**_D2_DRIVER_LAYOUT)
+
+    _nested_four_panel(
+        fig, axes,
+        (free_lon, free_lat, free_tb, "free-run-driven d2 (500 m) WRF OLR brightness temp. (K)"),
+        [
+            (hd2_lon, hd2_lat, hd2_tb, "HRRR-driven d2 (500 m) WRF OLR brightness temp. (K)"),
+            (dd2_lon, dd2_lat, dd2_tb, "DA-driven d2 (500 m) WRF OLR brightness temp. (K)"),
+            (
+                goes_lon, goes_lat, goes_tb,
+                f"GOES ABI ch.13 brightness temp. (K)\n{goes_time:%Y-%m-%d %H:%M} UTC scan",
+            ),
+            (hrrr_lon, hrrr_lat, hrrr_tb, "HRRR OLR brightness temp. (K)"),
+            (
+                dd1_lon, dd1_lat, dd1_tb,
+                "DA d1 (2.5 km) ensemble-mean OLR brightness temp. (K)\n"
+                "members' 15-min forecast OLR (not analysed)",
+            ),
+        ],
+        ctt_levels, cmap, domain_pad_deg, "both", "K",
+    )
+
+    if suptitle is not None:
+        fig.suptitle(suptitle, fontsize=16, fontweight="bold")
+    if out_file is not None:
+        fig.savefig(out_file, dpi=150, bbox_inches="tight")
+    return fig
+
+
+def plot_d2_driver_refl_comparison_6panel(
+    free_d2_file: str | Path,
+    hrrr_d2_file: str | Path,
+    da_d2_file: str | Path,
+    da_refl_file: str | Path,
+    hrrr_file: str | Path,
+    mrms_file: str | Path,
+    da_mean: str = "STATE",
+    da_stage: str = "ANL",
+    refl_levels: np.ndarray = DEFAULT_REFL_LEVELS,
+    refl_cmap: str = "turbo",
+    domain_pad_deg: float = 0.5,
+    figsize: tuple[float, float] = _D2_DRIVER_FIGSIZE,
+    suptitle: str | None = None,
+    out_file: str | Path | None = None,
+):
+    """2x3 column-max radar-reflectivity comparison of three 500-m runs:
+    free-run-driven | HRRR-driven | DA-driven d2 (`REFL_10CM`) on top, MRMS
+    (observed) | HRRR (`refc`) | DA d1 ensemble mean below.
+
+    `da_refl_file` is a `thompson_refl_mean_d01_*.nc` file of the DA run;
+    the DA d1 panel shows its `REFL_COLMAX_<da_stage>_<da_mean>` (`da.MEANS`,
+    `da.STAGES`), by default the reflectivity of the mean analysis state. See
+    `plot_d2_driver_tb_comparison_6panel` and `plot_d2_refl_comparison_4panel`.
+    """
+    da_mean, da_stage = da_mean.upper(), da_stage.upper()
+    free_lon, free_lat, free_refl, free_time = wrf_reader.read_column_max_reflectivity(free_d2_file)
+    hd2_lon, hd2_lat, hd2_refl, hd2_time = wrf_reader.read_column_max_reflectivity(hrrr_d2_file)
+    dd2_lon, dd2_lat, dd2_refl, dd2_time = wrf_reader.read_column_max_reflectivity(da_d2_file)
+    dd1_lon, dd1_lat, dd1_refl, dd1_time = da_reader.read_da_column_max_reflectivity(
+        da_refl_file, da_mean, da_stage
+    )
+    for label, t in (("HRRR-driven d2", hd2_time), ("DA-driven d2", dd2_time), ("DA d1 mean", dd1_time)):
+        _check_valid_time(label, t, free_time)
+    hrrr_lon, hrrr_lat, hrrr_refl, _ = hrrr_reader.read_composite_reflectivity(hrrr_file)
+    mrms_lon, mrms_lat, mrms_refl, mrms_time = mrms_reader.read_composite_reflectivity(mrms_file)
+    proj = wrf_reader.get_lambert_projection(free_d2_file)
+
+    fig, axes = plt.subplots(
+        2, 3, figsize=figsize, subplot_kw={"projection": proj}, constrained_layout=True
+    )
+    fig.get_layout_engine().set(**_D2_DRIVER_LAYOUT)
+
+    _nested_four_panel(
+        fig, axes,
+        (free_lon, free_lat, free_refl, "free-run-driven d2 (500 m) WRF max reflectivity (dBZ)"),
+        [
+            (hd2_lon, hd2_lat, hd2_refl, "HRRR-driven d2 (500 m) WRF max reflectivity (dBZ)"),
+            (dd2_lon, dd2_lat, dd2_refl, "DA-driven d2 (500 m) WRF max reflectivity (dBZ)"),
+            (
+                mrms_lon, mrms_lat, mrms_refl,
+                f"MRMS composite reflectivity (dBZ)\n{mrms_time:%Y-%m-%d %H:%M} UTC",
+            ),
+            (hrrr_lon, hrrr_lat, hrrr_refl, "HRRR composite reflectivity (dBZ)"),
+            (
+                dd1_lon, dd1_lat, dd1_refl,
+                f"DA d1 (2.5 km) max reflectivity (dBZ)\n{_da_field_title(da_stage, da_mean)}",
+            ),
+        ],
+        refl_levels, refl_cmap, domain_pad_deg, "max", "dBZ",
+    )
+
+    if suptitle is not None:
+        fig.suptitle(suptitle, fontsize=16, fontweight="bold")
+    if out_file is not None:
+        fig.savefig(out_file, dpi=150, bbox_inches="tight")
+    return fig
+
+
+def plot_run_d2_driver_tb_comparison_6panel(
+    time: dt.datetime | str,
+    run_name: str,
+    run_dir: str | Path,
+    free_run_dir: str | Path | None = None,
+    hrrr_run_dir: str | Path | None = None,
+    da_diag_dir: str | Path | None = None,
+    hrrr_base_dir: str | Path = "satoshi_forcing_data/hrrr/hrrrnat_data",
+    goes_dir: str | Path = "goes_data",
+    channel: int = 13,
+    satellite: str = goes_reader.DEFAULT_SATELLITE,
+    domain: str = "d01",
+    output_base_dir: str | Path | None = None,
+    auto_download_goes: bool = False,
+    **kwargs,
+):
+    """Wrapper around `plot_d2_driver_tb_comparison_6panel` that takes a time
+    plus the DA-driven 500-m run's name/directory and locates the three d2
+    wrfouts, the DA d1 ensemble-mean wrfout and the HRRR / GOES files itself.
+
+    `run_dir` is the DA-driven run (e.g.
+    `satoshi_testruns/20250520lassobnfwrfhrrr5/rund2`). The free-run- and
+    HRRR-driven runs default to the same subdir of the `*hrrr3` / `*hrrr4`
+    case dirs of that day (`_DA_DRIVEN_SIBLINGS`), the DA diagnostics dir to
+    `da.da_diag_dir(<YYYYMMDD>)` (its `ens_mean_wrfout/`). All three d2 runs
+    write the domain as `wrfout_d01_*`, so `domain` applies to them; the DA
+    d1 file is always `wrfout_d01_*`.
+
+    Saved filenames use the `d2_free_vs_hrrr_vs_da_olr_tb_6panel` prefix.
+    Other parameters mirror `plot_run_d2_tb_comparison_4panel`.
+    """
+    if isinstance(time, str):
+        time = dt.datetime.fromisoformat(time)
+
+    run_dir = Path(run_dir)
+    free_dir = _da_driven_sibling_run_dir(run_dir, "free", free_run_dir)
+    hrrr_dir = _da_driven_sibling_run_dir(run_dir, "hrrr", hrrr_run_dir)
+    diag_dir = _da_driven_diag_dir(run_dir, da_diag_dir)
+    da_d2_file = _find_wrf_file(run_dir, domain, time)
+    free_d2_file = _find_wrf_file(free_dir, domain, time)
+    hrrr_d2_file = _find_wrf_file(hrrr_dir, domain, time)
+    da_d1_file = _find_wrf_file(diag_dir / "ens_mean_wrfout", "d01", time)
+    hrrr_file = _find_hrrr_file(hrrr_base_dir, time)
+    goes_file = _resolve_goes_file(time, goes_dir, channel, satellite, auto_download_goes)
+
+    if output_base_dir is not None and "out_file" not in kwargs:
+        kwargs["out_file"] = _output_path(
+            output_base_dir, "d2_free_vs_hrrr_vs_da_olr_tb_6panel", run_dir, time
+        )
+
+    suptitle = kwargs.pop("suptitle", f"{run_name} -- {time:%Y-%m-%d %H:%M} UTC")
+    return plot_d2_driver_tb_comparison_6panel(
+        free_d2_file, hrrr_d2_file, da_d2_file, da_d1_file, hrrr_file, goes_file,
+        suptitle=suptitle, **kwargs,
+    )
+
+
+def plot_run_d2_driver_refl_comparison_6panel(
+    time: dt.datetime | str,
+    run_name: str,
+    run_dir: str | Path,
+    free_run_dir: str | Path | None = None,
+    hrrr_run_dir: str | Path | None = None,
+    da_diag_dir: str | Path | None = None,
+    hrrr_base_dir: str | Path = "satoshi_forcing_data/hrrr/hrrrnat_data",
+    mrms_dir: str | Path = "mrms_data",
+    domain: str = "d01",
+    output_base_dir: str | Path | None = None,
+    auto_download_mrms: bool = False,
+    **kwargs,
+):
+    """Wrapper around `plot_d2_driver_refl_comparison_6panel`; the
+    reflectivity counterpart of `plot_run_d2_driver_tb_comparison_6panel` --
+    see there for how the other runs and the DA dir are found. The DA d1
+    panel reads the DA diagnostics dir's `thompson_refl_mean/`; pass
+    `da_mean=` / `da_stage=` to pick its field. Saved filenames use the
+    `d2_free_vs_hrrr_vs_da_refl_6panel` prefix.
+    """
+    if isinstance(time, str):
+        time = dt.datetime.fromisoformat(time)
+
+    run_dir = Path(run_dir)
+    free_dir = _da_driven_sibling_run_dir(run_dir, "free", free_run_dir)
+    hrrr_dir = _da_driven_sibling_run_dir(run_dir, "hrrr", hrrr_run_dir)
+    diag_dir = _da_driven_diag_dir(run_dir, da_diag_dir)
+    da_d2_file = _find_wrf_file(run_dir, domain, time)
+    free_d2_file = _find_wrf_file(free_dir, domain, time)
+    hrrr_d2_file = _find_wrf_file(hrrr_dir, domain, time)
+    da_refl_file = da_reader.find_da_refl_mean_file(diag_dir / "thompson_refl_mean", time, "d01")
+    hrrr_file = _find_hrrr_file(hrrr_base_dir, time)
+    mrms_file = _resolve_mrms_file(time, mrms_dir, auto_download_mrms)
+
+    if output_base_dir is not None and "out_file" not in kwargs:
+        kwargs["out_file"] = _output_path(
+            output_base_dir, "d2_free_vs_hrrr_vs_da_refl_6panel", run_dir, time
+        )
+
+    suptitle = kwargs.pop("suptitle", f"{run_name} -- {time:%Y-%m-%d %H:%M} UTC")
+    return plot_d2_driver_refl_comparison_6panel(
+        free_d2_file, hrrr_d2_file, da_d2_file, da_refl_file, hrrr_file, mrms_file,
+        suptitle=suptitle, **kwargs,
     )
 
 

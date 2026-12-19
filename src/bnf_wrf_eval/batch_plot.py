@@ -48,6 +48,7 @@ import time
 from pathlib import Path
 
 from .crtm_precompute import list_wrfout_times
+from .da import DA_CASES_ROOT, da_diag_dir
 from .plotting import _case_output_path, _output_path
 from .runs_config import load_runset
 
@@ -107,6 +108,21 @@ D2HRRR_SCHEMES = {
     "rund2": "500-m (D2) Thompson: free-run- vs HRRR-driven",
 }
 
+# The 500-m runs driven (ndown) by the `bnf_wrf_da` WRF-DART ensemble-mean
+# analyses, for the "d2da"-scope 6-panel comparisons against the free-run-
+# (`*hrrr3`) and HRRR-driven (`*hrrr4`) `rund2` of the same day, resolved by
+# `plotting._DA_DRIVEN_SIBLINGS`; the DA d1 panel reads the case's DA
+# diagnostics dir (`da.da_diag_dir`). Frame times are the hourly times all
+# three runs and both DA d1 files (`ens_mean_wrfout`, `thompson_refl_mean`)
+# have.
+D2DA_CASES = [
+    "20250520lassobnfwrfhrrr5",
+    "20250917lassobnfwrfhrrr5",
+]
+D2DA_SCHEMES = {
+    "rund2": "500-m (D2) Thompson: free-run- vs HRRR- vs DA-driven",
+}
+
 # Only `rund1-dynlit` has `dyn_lightning_option=1` (LPOS/LNEG/LNEU); the
 # other three `SCHEMES` entries would raise KeyError from
 # `wrf.read_dyn_lightning_flash_counts` immediately. A separate one-entry
@@ -126,7 +142,7 @@ DYNLIT_SCHEMES = {"rund1-dynlit": SCHEMES["rund1-dynlit"]}
 # case goes to its own output root (`outputs/compare/<case>lassobnfwrfhrrr3`),
 # one case per call: `--da-case <YYYYMMDD>` (`select_da_case`), required by
 # `main` whenever DA_RUNS spans more than one case.
-_DA_CASES_ROOT = Path("/gpfs/wolf2/arm/cli120/proj-shared/hengxiao80/bnf_wrf_da/cases")
+_DA_CASES_ROOT = DA_CASES_ROOT
 DA_RUNS: dict[Path, tuple[str, Path]] = {
     _DA_CASES_ROOT / case / "da_theta_m0_n50" / "diag_conv_refl_f2" / "thompson_refl_mean": (
         "2.5-km (D1) WRF-DART, 50-member EAKF, ensemble mean",
@@ -157,7 +173,8 @@ PAIRED_TYPES = {"lightning_cg", "lightning_total"}
 # iterates every case x d1 scheme; "case" iterates case days only; "d2run"
 # iterates every case x d2 scheme (D2_SCHEMES); "d3run" every case x d3
 # scheme (D3_SCHEMES); "d2hrrr" every HRRR-driven case (D2HRRR_CASES) x
-# D2HRRR_SCHEMES; "da" every DA run (DA_RUNS).
+# D2HRRR_SCHEMES; "d2da" every DA-driven case (D2DA_CASES) x D2DA_SCHEMES;
+# "da" every DA run (DA_RUNS).
 TYPES: dict[str, tuple[str, int, str]] = {
     "tb4": ("run", 60, "wrf_ctt_crtm_hrrr_goes_tb_comparison"),
     "tb4_simple": ("run", 60, "wrf_simple_tb_crtm_hrrr_goes_tb_comparison"),
@@ -181,6 +198,10 @@ TYPES: dict[str, tuple[str, int, str]] = {
     # OLR-derived for every model panel like d2.
     "d2hrrr_tb4": ("d2hrrr", 60, "d2_free_vs_hrrr_olr_tb_4panel"),
     "d2hrrr_refl4": ("d2hrrr", 60, "d2_free_vs_hrrr_refl_4panel"),
+    # d2 (500-m) free-run- | HRRR- | DA-driven over obs | HRRR | DA d1 mean,
+    # hourly, Tb OLR-derived for every model panel like d2.
+    "d2da_tb6": ("d2da", 60, "d2_free_vs_hrrr_vs_da_olr_tb_6panel"),
+    "d2da_refl6": ("d2da", 60, "d2_free_vs_hrrr_vs_da_refl_6panel"),
     # WRF (rund1-dynlit only) vs. observed lightning, hourly-accumulated
     # flash counts. scope "dynlit" -> DYNLIT_SCHEMES (just rund1-dynlit);
     # `when` is each window's *start* time (see PAIRED_TYPES above).
@@ -197,6 +218,7 @@ GROUPS = {
     "d2": ["d2_tb4", "d2_refl4"],
     "d3": ["d3_tb4", "d3_refl4"],
     "d2hrrr": ["d2hrrr_tb4", "d2hrrr_refl4"],
+    "d2da": ["d2da_tb6", "d2da_refl6"],
     "lightning": ["lightning_cg", "lightning_total"],
     "da_refl": DA_TYPES,
     # The DA types read a run outside `satoshi_testruns` and are rendered on
@@ -227,10 +249,10 @@ def apply_runs_config(path: str | Path, domain: str = DEFAULT_DOMAIN) -> None:
     Scheme keys are the run dirs' basenames (what `_render` looks labels up
     by), so they must be unique. The d2 / d3 / dyn-lightning / DA scopes are
     emptied -- they assume the built-in layout and dyn-lightning output."""
-    global CASES, SCHEMES, D2_SCHEMES, D3_SCHEMES, D2HRRR_SCHEMES, DYNLIT_SCHEMES, DA_RUNS
+    global CASES, SCHEMES, D2_SCHEMES, D3_SCHEMES, D2HRRR_SCHEMES, D2DA_SCHEMES, DYNLIT_SCHEMES, DA_RUNS
     rs = load_runset(path, domain)
     CASES = [rs.case]
-    SCHEMES, D2_SCHEMES, D3_SCHEMES, D2HRRR_SCHEMES, DYNLIT_SCHEMES = {}, {}, {}, {}, {}
+    SCHEMES, D2_SCHEMES, D3_SCHEMES, D2HRRR_SCHEMES, D2DA_SCHEMES, DYNLIT_SCHEMES = {}, {}, {}, {}, {}, {}
     DA_RUNS = {}
     RUN_DIRS.clear()
     for name, d in rs.runs.items():
@@ -343,12 +365,12 @@ def build_worklist(
         scope, cadence, prefix = TYPES[ptype]
         out_dir = frames_root / ptype
 
-        if scope in ("run", "d2run", "d3run", "d2hrrr", "dynlit"):
+        if scope in ("run", "d2run", "d3run", "d2hrrr", "d2da", "dynlit"):
             schemes = {
                 "run": SCHEMES, "d2run": D2_SCHEMES, "d3run": D3_SCHEMES,
-                "d2hrrr": D2HRRR_SCHEMES, "dynlit": DYNLIT_SCHEMES,
+                "d2hrrr": D2HRRR_SCHEMES, "d2da": D2DA_SCHEMES, "dynlit": DYNLIT_SCHEMES,
             }[scope]
-            cases = D2HRRR_CASES if scope == "d2hrrr" else CASES
+            cases = {"d2hrrr": D2HRRR_CASES, "d2da": D2DA_CASES}.get(scope, CASES)
             for case in cases:
                 for scheme in schemes:
                     run_dir = _run_dir(runs_root, case, scheme)
@@ -360,6 +382,19 @@ def build_worklist(
 
                         free = set(_wrf_times(_resolve_free_d2_run_dir(run_dir, None), domain, cadence))
                         times = [t for t in _wrf_times(run_dir, domain, cadence) if t in free]
+                    elif scope == "d2da":
+                        from .plotting import _da_driven_sibling_run_dir
+
+                        diag = da_diag_dir(case[:8])
+                        have = [
+                            set(_wrf_times(_da_driven_sibling_run_dir(run_dir, w, None), domain, cadence))
+                            for w in ("free", "hrrr")
+                        ]
+                        have.append(set(_wrf_times(diag / "ens_mean_wrfout", "d01", cadence)))
+                        have.append(set(_da_mean_times(diag / "thompson_refl_mean", "d01", cadence)))
+                        times = [
+                            t for t in _wrf_times(run_dir, domain, cadence) if all(t in h for h in have)
+                        ]
                     else:
                         times = _wrf_times(run_dir, domain, cadence)
                     if ptype in PAIRED_TYPES and times:
@@ -490,6 +525,20 @@ def _render(item: tuple, opts: argparse.Namespace) -> None:
         elif ptype == "d2hrrr_refl4":
             plotting.plot_run_d2_forcing_refl_comparison_4panel(
                 when, D2HRRR_SCHEMES[Path(key).name], key,
+                hrrr_base_dir=opts.hrrr_dir, mrms_dir=opts.mrms_dir,
+                domain=opts.domain, out_file=out_path,
+                auto_download_mrms=opts.auto_download,
+            )
+        elif ptype == "d2da_tb6":
+            plotting.plot_run_d2_driver_tb_comparison_6panel(
+                when, D2DA_SCHEMES[Path(key).name], key,
+                hrrr_base_dir=opts.hrrr_dir, goes_dir=opts.goes_dir,
+                domain=opts.domain, out_file=out_path,
+                auto_download_goes=opts.auto_download,
+            )
+        elif ptype == "d2da_refl6":
+            plotting.plot_run_d2_driver_refl_comparison_6panel(
+                when, D2DA_SCHEMES[Path(key).name], key,
                 hrrr_base_dir=opts.hrrr_dir, mrms_dir=opts.mrms_dir,
                 domain=opts.domain, out_file=out_path,
                 auto_download_mrms=opts.auto_download,

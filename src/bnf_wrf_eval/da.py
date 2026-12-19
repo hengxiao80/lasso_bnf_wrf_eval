@@ -23,6 +23,15 @@ of a 3-D ensemble mean, never a mean of the members' column maxima:
 from) or `FCST` (the 15-min forecast valid at the same time). The outermost row
 and column are 0 dBZ in `DART` (as in WRF's own `REFL_10CM`, which WRF doesn't
 compute there) and -35 dBZ in the recomputed fields.
+
+The same diagnostics dir also has `ens_mean_wrfout/wrfout_d01_<YYYY-MM-DD_HH_MM_SS>`:
+the plain mean of the 50 members' `wrfout` at each analysis time (float fields
+averaged, integer and char fields from member 1), made in `bnf_wrf_da` as the
+input of ndown for sey's DA-driven 500-m runs (`*hrrr5/rund2`). Its state is the
+analysis, but its diagnostics are not analysed: `REFL_10CM` is `NO_COPY_BACK` in
+DART's state and `OLR` is not in it, so both are the members' 15-min forecast
+values (the column maximum of its `REFL_10CM` equals `REFL_COLMAX_FCST_DART`
+exactly; checked at 2025-05-20 19:00).
 """
 
 from __future__ import annotations
@@ -36,6 +45,18 @@ from . import wrf as wrf_reader
 
 STAGES = ("ANL", "FCST")
 MEANS = ("DART", "MEMDBZ", "MEMZ", "STATE")
+
+# The `bnf_wrf_da` cases (read-only from here), one dir per case (`YYYYMMDD`),
+# and the diagnostics dir of the run the comparisons read: the 50-member EAKF
+# `_conv_refl_f2` run.
+DA_CASES_ROOT = Path("/gpfs/wolf2/arm/cli120/proj-shared/hengxiao80/bnf_wrf_da/cases")
+DEFAULT_DA_DIAG = Path("da_theta_m0_n50") / "diag_conv_refl_f2"
+
+
+def da_diag_dir(case: str, diag: str | Path = DEFAULT_DA_DIAG) -> Path:
+    """A case's DA diagnostics dir, holding `thompson_refl_mean/` and
+    `ens_mean_wrfout/`; `case` is `YYYYMMDD`."""
+    return DA_CASES_ROOT / case / diag
 
 
 def find_da_refl_mean_file(mean_dir: str | Path, time: dt.datetime, domain: str = "d01") -> Path:

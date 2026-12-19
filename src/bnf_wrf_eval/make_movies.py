@@ -20,7 +20,8 @@ types), `all`, or a comma-separated list of type names. `--task-index` /
 Encoding uses `imageio` + `imageio-ffmpeg`'s bundled static ffmpeg (H.264,
 yuv420p). `bbox_inches="tight"` makes frame dimensions vary by a few
 pixels; rather than rescale (which blurs), every frame is padded on white
-to the group's maximum width/height before encoding.
+to the group's maximum width/height, rounded up to a multiple of 16 (H.264's
+macroblock; imageio would otherwise rescale to one), before encoding.
 
 STATUS (2026-08-30): new.
 """
@@ -47,6 +48,7 @@ HOURLY_FPS = 2
 HOURLY_TYPES = {
     "tb4", "tb4_simple", "refl3", "hrrr_tb", "hrrr_refl",
     "d2_tb4", "d2_refl4", "d3_tb4", "d3_refl4", "d2hrrr_tb4", "d2hrrr_refl4",
+    "d2da_tb6", "d2da_refl6",
     "lightning_cg", "lightning_total",
     "panels_tb", "panels_refl",
     "da_refl_dart", "da_refl_memdbz", "da_refl_state", "da_refl_stages",
@@ -58,13 +60,14 @@ GROUPS = {
     "d2": ["d2_tb4", "d2_refl4"],
     "d3": ["d3_tb4", "d3_refl4"],
     "d2hrrr": ["d2hrrr_tb4", "d2hrrr_refl4"],
+    "d2da": ["d2da_tb6", "d2da_refl6"],
     "lightning": ["lightning_cg", "lightning_total"],
     # not in "all", like batch_plot (a run outside satoshi_testruns)
     "da_refl": ["da_refl_dart", "da_refl_memdbz", "da_refl_state", "da_refl_stages"],
 }
 GROUPS["all"] = (
     GROUPS["comparison"] + GROUPS["single"] + GROUPS["d2"] + GROUPS["d3"] + GROUPS["d2hrrr"]
-    + GROUPS["lightning"]
+    + GROUPS["d2da"] + GROUPS["lightning"]
 )
 
 # Frame types rendered on a black background (`plotting.py`'s
@@ -73,6 +76,11 @@ GROUPS["all"] = (
 # frame (bbox_inches="tight" makes sizes vary by a few px) gets a visible
 # white bar instead of blending in.
 DARK_TYPES = {"lightning_cg", "lightning_total"}
+
+# H.264 codes 16x16 macroblocks, and imageio's ffmpeg writer rescales a frame
+# whose width or height isn't a multiple of 16 (a slight blur over the whole
+# frame), so `encode_movie` pads the canvas up to the next multiple instead.
+MACRO_BLOCK = 16
 
 _FRAME_RE = re.compile(r"^(?P<base>.+)_(?P<stamp>\d{8}_\d{4})Z\.png$")
 
@@ -121,8 +129,8 @@ def encode_movie(
     from PIL import Image
 
     sizes = [Image.open(f).size for f in frames]
-    max_w = max(w for w, _ in sizes)
-    max_h = max(h for _, h in sizes)
+    max_w = -(-max(w for w, _ in sizes) // MACRO_BLOCK) * MACRO_BLOCK
+    max_h = -(-max(h for _, h in sizes) // MACRO_BLOCK) * MACRO_BLOCK
 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     # Scratch name must still end in a real video extension -- imageio's
@@ -130,7 +138,7 @@ def encode_movie(
     tmp_path = out_path.with_name(out_path.stem + ".partial.mp4")
     writer = iio.get_writer(
         tmp_path, fps=fps, codec="libx264", quality=8,
-        macro_block_size=16, ffmpeg_params=["-pix_fmt", "yuv420p"],
+        macro_block_size=MACRO_BLOCK, ffmpeg_params=["-pix_fmt", "yuv420p"],
     )
     try:
         for f in frames:

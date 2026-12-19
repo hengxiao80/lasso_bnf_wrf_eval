@@ -62,19 +62,27 @@ DEFAULT_CHUNK = 8000
 DEFAULT_CACHE_DIR = "crtm_cache"
 
 
+# wrfout filename time stamps: `_` between hour, minute and second (most runs
+# here, `nocolons = .true.`) or WRF's default `:` (e.g. sey's
+# `20250917lassobnfwrfhrrr5/rund2`). The first is preferred where both exist.
+WRFOUT_STAMP_FORMATS = ("%Y-%m-%d_%H_%M_%S", "%Y-%m-%d_%H:%M:%S")
+
+
 def _parse_wrfout_time(path: Path, domain: str) -> dt.datetime | None:
-    """Valid time encoded in a `wrfout_<domain>_%Y-%m-%d_%H_%M_%S` filename,
-    or None if `path`'s name does not match that pattern (so unrelated
-    files in the directory are skipped rather than erroring)."""
+    """Valid time encoded in a `wrfout_<domain>_<stamp>` filename (either of
+    `WRFOUT_STAMP_FORMATS`), or None if `path`'s name does not match (so
+    unrelated files in the directory are skipped rather than erroring)."""
     prefix = f"wrfout_{domain}_"
     name = path.name
     if not name.startswith(prefix):
         return None
     stamp = name[len(prefix):]
-    try:
-        return dt.datetime.strptime(stamp, "%Y-%m-%d_%H_%M_%S")
-    except ValueError:
-        return None
+    for fmt in WRFOUT_STAMP_FORMATS:
+        try:
+            return dt.datetime.strptime(stamp, fmt)
+        except ValueError:
+            pass
+    return None
 
 
 def list_wrfout_times(
@@ -87,10 +95,12 @@ def list_wrfout_times(
     """Sorted-by-time list of `wrfout_<domain>_*` files in `run_dir`,
     filtered to [`start`, `end`] (inclusive, either bound optional) and, if
     `every_minutes` is given, to times whose minute-of-day is a multiple of
-    it (e.g. 60 -> on the hour, 15 -> every quarter hour)."""
+    it (e.g. 60 -> on the hour, 15 -> every quarter hour). One file per
+    time: where a time has both filename styles, the `_` one."""
     run_dir = Path(run_dir)
     dated: list[tuple[dt.datetime, Path]] = []
-    for path in run_dir.iterdir():
+    seen: set[dt.datetime] = set()
+    for path in sorted(run_dir.iterdir(), key=lambda p: ":" in p.name):
         when = _parse_wrfout_time(path, domain)
         if when is None:
             continue
@@ -102,6 +112,9 @@ def list_wrfout_times(
             minute_of_day = when.hour * 60 + when.minute
             if minute_of_day % every_minutes != 0:
                 continue
+        if when in seen:
+            continue  # the `_` file for this time came first
+        seen.add(when)
         dated.append((when, path))
     dated.sort()
     return [path for _, path in dated]

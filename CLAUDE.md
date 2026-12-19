@@ -140,6 +140,45 @@ already local): `WHICH=d2hrrr sbatch scripts/batch_plot.sbatch`, then `python -m
 d2hrrr`. One-time full run (2026-10-21): array job 1054840, 114/114 frames, 0 failures, ~2 min; 6 movies (2 fps) in
 `outputs/movies/d2_free_vs_hrrr_*.mp4`. Test frames: `outputs/d2hrrr_test/`.
 
+### d2 (500-m) free-run- vs. HRRR- vs. DA-driven 6-panel comparisons
+
+sey's `rund2` in `20250520lassobnfwrfhrrr5` and `20250917lassobnfwrfhrrr5` (no 05-02 case) are 500-m runs on the
+**same grid** as `*hrrr3/rund2` and `*hrrr4/rund2` (lat/lon identical, checked 2026-12-19), same windows (05-20 12Z
+to 05-21 05Z, 09-17 10Z to 09-18 00Z), ndown-forced from the `bnf_wrf_da` 50-member EAKF `_conv_refl_f2` run's
+ensemble-mean analyses (`../bnf_wrf_da/cases/<case>/da_theta_m0_n50/diag_conv_refl_f2/ens_mean_wrfout/`).
+"DA-driven d2" = `*hrrr5/rund2`. **It differs from the other two in more than its driver: `hybrid_opt = 0` and
+`use_theta_m = 0` (the DA runs' settings; the other two have 2 and 1).** Both finished (`SUCCESS COMPLETE`), although
+sey's `RUNLIST` still calls 09-17 "not ready". The 09-17 run's wrfout names have colons (`..._10:00:00`);
+`crtm_precompute.list_wrfout_times` and `plotting._find_wrf_file` accept both styles (`WRFOUT_STAMP_FORMATS`).
+
+Layout, 2x3: **free-run-driven d2 | HRRR-driven d2 | DA-driven d2 on top, independent observation | HRRR | DA d1
+ensemble mean below**: each driver shown (HRRR, the DA mean) sits below the run it drives, and the observation is
+bottom-left, not bottom-right as in every other comparison. Otherwise the d2 plots' conventions (d2 projection, d2
+footprint padded 0.5 deg, d2 outline in red, BNF starred); figsize 18.6x8.2, `hspace` 0.05 so the bottom row's
+two-line titles clear the top row's longitude labels. `plotting.plot_d2_driver_{tb,refl}_comparison_6panel` /
+`plot_run_d2_driver_*` (the run wrappers take the DA-driven run dir and resolve the other two via
+`plotting._DA_DRIVEN_SIBLINGS`, `hrrr5` -> `hrrr3` / `hrrr4`, and the DA dir via `da.da_diag_dir(<YYYYMMDD>)`).
+**Tb is OLR-derived for every model panel, like the d2/d3 plots** (no CRTM).
+
+**IMPORTANT -- what the DA d1 panel shows.** The `ens_mean_wrfout` files hold the mean *analysis* state, but their
+diagnostics are not analysed: `REFL_10CM` is `NO_COPY_BACK` in DART's state and `OLR` isn't in it, so both are the
+members' 15-min *forecast* values (the file's column-max `REFL_10CM` equals `REFL_COLMAX_FCST_DART` exactly, checked
+05-20 19:00). So:
+- **Reflectivity** is not read from `ens_mean_wrfout`: it is `REFL_COLMAX_ANL_STATE` from `thompson_refl_mean/`,
+  the reflectivity recomputed from the mean analysis state, i.e. of the state ndown hands the DA-driven run. It is
+  much wider than MRMS (the smoothing of averaging 50 members; the DA plan's 10.66 % > 30 dBZ at 05-20 19:00 vs.
+  MRMS 2.13 %). `da_mean=` / `da_stage=` pick another `thompson_refl_mean` field.
+- **Tb** is the OLR fit of `ens_mean_wrfout`'s `OLR`: the members' mean 15-min-forecast OLR, not an analysis (there
+  is no OLR of the analysis state). The panel title says so.
+
+Batch-rendered via `batch_plot` types `d2da_tb6` / `d2da_refl6` (group and scope `d2da`, iterating `D2DA_CASES` x
+`D2DA_SCHEMES` = `rund2`), hourly, at the times all three runs and both DA d1 files have: 33 per type (0520: 18,
+0917: 15). Frames are `d2_free_vs_hrrr_vs_da_{olr_tb,refl}_6panel_<case>hrrr5_rund2_<stamp>Z.png`, ~2812x1257 px;
+~10-16 s and ~1.1 GB per frame. Regenerate (obs already local): `WHICH=d2da sbatch scripts/batch_plot.sbatch`, then
+`python -m bnf_wrf_eval.make_movies --which d2da`. One-time full run (2026-12-19): array job 68380819, 66/66 frames, 0
+failures, ~2 min; 4 movies (2 fps) in `outputs/movies/d2_free_vs_hrrr_vs_da_*.mp4`, listed in `outputs/movies/
+README.md`. Test frames: `outputs/d2da_test/`.
+
 ### DA (WRF-DART) ensemble-mean reflectivity 4-panel comparisons
 
 For the `bnf_wrf_da` 50-member EAKF runs `_conv_refl_f2` (`../bnf_wrf_da/cases/<case>/da_theta_m0_n50/`, 2.5 km, the
@@ -248,7 +287,8 @@ against the marketplace -- we hit this once with a ~10-month-stale Jupyter exten
     observation-gridding).
   - `da.py` -- reads the `bnf_wrf_da` WRF-DART runs' ensemble-mean reflectivity files
     (`find_da_refl_mean_file`, `read_da_column_max_reflectivity`); see "DA (WRF-DART) ensemble-mean reflectivity
-    4-panel comparisons" above.
+    4-panel comparisons" above. `DA_CASES_ROOT` / `da_diag_dir(<YYYYMMDD>)` locate a case's diagnostics dir (also
+    holding `ens_mean_wrfout/`, used by the 6-panel d2 comparisons above).
   - `hrrr.py` -- reads HRRR native-level analysis GRIB2 fields by GRIB2 metadata (`read_composite_reflectivity`,
     `read_olr`, `read_simulated_brightness_temperature`). Lazily bootstraps `eccodes`/`ecmwflibs` on first actual
     use (see `_eccodes_setup.py`) rather than at import time.
@@ -428,7 +468,9 @@ against the marketplace -- we hit this once with a ~10-month-stale Jupyter exten
     `rund2d3` -- see "d3 (100-m online-nested run) 4-panel comparisons" above), the two free-run- vs.
     HRRR-driven d2 hourly 4-panel comparisons (`d2hrrr_tb4`, `d2hrrr_refl4`; group and scope `d2hrrr` ->
     `D2HRRR_CASES` x `D2HRRR_SCHEMES` -- see "d2 (500-m) free-run- vs. HRRR-driven 4-panel comparisons"
-    above), and the two hourly lightning comparisons (`lightning_cg`, `lightning_total`; group `lightning`, scope `dynlit` ->
+    above), the two free-run- vs. HRRR- vs. DA-driven d2 hourly 6-panel comparisons (`d2da_tb6`, `d2da_refl6`;
+    group and scope `d2da` -> `D2DA_CASES` x `D2DA_SCHEMES` -- see "d2 (500-m) free-run- vs. HRRR- vs. DA-driven
+    6-panel comparisons" above), and the two hourly lightning comparisons (`lightning_cg`, `lightning_total`; group `lightning`, scope `dynlit` ->
     `DYNLIT_SCHEMES` = `rund1-dynlit` only, since it's the only scheme with `dyn_lightning_option=1` -- see
     "Lightning evaluation" below) into `<output-root>/frames/<type>/`.
     `wrf_olr_tb` (WRF's OLR-fit Tb, `wrf.read_brightness_temperature_from_olr`, on the shared Tb colour scale) is
@@ -444,11 +486,13 @@ against the marketplace -- we hit this once with a ~10-month-stale Jupyter exten
   - `make_movies.py` -- stitches the `batch_plot` PNGs into per-run / per-case MP4s. Groups frames by everything
     in the filename before the trailing `_<YYYYMMDD_HHMM>Z.png` stamp, sorts by that stamp, pads each frame on
     white (or black, for `DARK_TYPES` -- the two lightning types, which render on a black background) to the
-    group's max width/height (no rescale -- `bbox_inches="tight"` makes frame sizes vary by a few
-    px), and encodes H.264 (`yuv420p`) via `imageio` + `imageio-ffmpeg`'s bundled static ffmpeg (there is
+    group's max width/height, rounded up to a multiple of 16 (no rescale -- `bbox_inches="tight"` makes frame
+    sizes vary by a few px, and imageio rescales any size that isn't a multiple of H.264's 16-px macroblock; the
+    rounding was added 2026-12-19, so only the `d2da_*` movies are padded that way yet, every older movie
+    rescaled by a few px), and encodes H.264 (`yuv420p`) via `imageio` + `imageio-ffmpeg`'s bundled static ffmpeg (there is
     no system `ffmpeg` here). Run as `python -m bnf_wrf_eval.make_movies --which comparison|single|all|lightning`.
     Frame rate: 12 fps for the 15-min / 5-min series, **2 fps for every hourly type** (`HOURLY_TYPES`:
-    `tb4`, `tb4_simple`, `refl3`, `hrrr_*`, `d2_*`, `d3_*`, `d2hrrr_*`, `da_refl_*`, lightning, and `run_compare`'s `panels_*`) -- at
+    `tb4`, `tb4_simple`, `refl3`, `hrrr_*`, `d2_*`, `d3_*`, `d2hrrr_*`, `d2da_*`, `da_refl_*`, lightning, and `run_compare`'s `panels_*`) -- at
     12 fps a 73-frame hourly movie ran ~6 s and a d3 one 1-2 s. An explicit `--fps` applies to every movie.
     All existing hourly movies (57 + the 2 DA `panels_*`) were re-encoded at 2 fps on 2026-10-13.
   - `plotting.py` -- the comparison plots described above (the d1 3-panel / 4-panel families *and* the d2
